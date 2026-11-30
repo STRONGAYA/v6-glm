@@ -58,7 +58,7 @@ def get_family(family: str, link_function: str | None = None) -> Family:
     elif family == Family.BINOMIAL.value:
         # Handle custom link function for binomial family
         if link_function == 'log':
-            return sm.families.Binomial(sm.families.links.log())
+            return sm.families.Binomial(sm.families.links.Log())
         elif link_function == 'logit' or link_function is None:
             return sm.families.Binomial()  # default uses logit link_function
     elif family == Family.GAUSSIAN.value:
