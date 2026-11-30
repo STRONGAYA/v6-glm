@@ -4,7 +4,11 @@ __pycache__
 .github/
 .vscode
 .pytest_cache
+.venv
+.idea
 
 test/
+
+docs/
 
 *.pyc
