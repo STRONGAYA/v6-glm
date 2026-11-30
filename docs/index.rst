@@ -1,5 +1,5 @@
 Generalized Linear Model (GLM)
-==================
+==============================
 
 Description
 -----------
