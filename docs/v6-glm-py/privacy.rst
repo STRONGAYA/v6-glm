@@ -95,8 +95,8 @@ done correctly. The following data is shared between the parties:
   - *Number of observations*: The number of rows used in the computation.
   - *Number of variables*: The number of parameters used in the computation, given by
     the design matrix.
-  - *The sum of the predictor variable*. This is used to compute the global average of
-    the predictor variable, which is used in the computation of the null deviance.
+  - *The sum of the outcome variable*. This is used to compute the global average of
+    the outcome variable, which is used in the computation of the null deviance.
 
 - **Subtask 2**:
 
