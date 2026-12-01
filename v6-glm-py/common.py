@@ -225,15 +225,40 @@ class GLMDataManager:
         self.mu_start: pd.Series | None = None
 
         self._privacy_checks()
+        self._check_outcome()
 
-        # Additional check for binomial family with log link_function
-        if self.family_str == Family.BINOMIAL.value and self.link_function == 'log':
-            # Check if response variable contains only 0s and 1s
-            unique_values = set(self.y.squeeze().unique())
-            if not unique_values.issubset({0, 1}):
+    def _check_outcome(self) -> None:
+        """
+        Check that the outcome variable is valid for the chosen family.
+
+        Raises
+        ------
+        DataError
+            If the outcome variable contains values that are impossible for
+            the chosen family. The offending values are not included in the
+            error message.
+        """
+        # missing values are out of scope here; only check the present values
+        y = self.y.squeeze().dropna()
+
+        if self.family_str == Family.BINOMIAL.value:
+            if self.link_function == "log":
+                # relative risks require binary outcomes
+                if not set(y.unique()).issubset({0, 1}):
+                    raise DataError(
+                        "For binomial family with log link_function (relative "
+                        "risks), the response variable must contain only 0s and 1s."
+                    )
+            elif not ((y >= 0) & (y <= 1)).all():
                 raise DataError(
-                    "For binomial family with log link_function (relative risks), "
-                    "the response variable must contain only 0s and 1s."
+                    "For binomial family, the response variable must contain only "
+                    "0s and 1s or proportions between 0 and 1."
+                )
+        elif self.family_str == Family.POISSON.value:
+            if not ((y >= 0) & (y == np.floor(y))).all():
+                raise DataError(
+                    "For poisson family, the response variable must contain only "
+                    "non-negative integers."
                 )
 
     def compute_eta(
