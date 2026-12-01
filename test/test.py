@@ -526,3 +526,92 @@ def test_wrong_user_input():
             organizations=[org_ids[0]],
             databases=databases,
         )
+
+
+def assert_raised(excinfo, expected_exception):
+    """Assert that the expected exception was raised.
+
+    MockNetwork wraps exceptions raised in the algorithm code in
+    SystemExit(1); the original exception is then available as __context__.
+    """
+    if isinstance(excinfo.value, SystemExit):
+        context = excinfo.value.__context__
+        assert isinstance(
+            context, expected_exception
+        ), f"Expected {expected_exception.__name__} in __context__, got {context!r}"
+    else:
+        assert isinstance(excinfo.value, expected_exception)
+
+
+def test_family_name_is_case_insensitive(assert_almost_equal: callable):
+    """A capitalised family name should behave the same as lowercase"""
+    _, client, databases, org_ids = get_mock_network_poisson()
+    central_task = client.task.create(
+        method="glm",
+        arguments={
+            "outcome_variable": "num_awards",
+            "predictor_variables": ["prog", "math"],
+            "family": "Poisson",
+            "category_reference_values": {"prog": "General"},
+        },
+        organizations=[org_ids[0]],
+        databases=databases,
+    )
+    results = client.wait_for_results(central_task.get("id"))
+
+    coefficients = results[0]["coefficients"]
+    details = results[0]["details"]
+    assert_almost_equal(coefficients["beta"]["Intercept"], -5.24712)
+    assert_almost_equal(coefficients["beta"]["math"], 0.07015)
+    assert details["converged"] == True
+
+
+def test_invalid_max_iterations_and_tolerance():
+    """max_iterations < 1 and tolerance_level <= 0 must raise UserInputError"""
+    _, client, databases, org_ids = get_mock_network_poisson()
+    arguments = {
+        "outcome_variable": "num_awards",
+        "predictor_variables": ["prog", "math"],
+        "family": "poisson",
+    }
+    task_kwargs = {
+        "method": "glm",
+        "organizations": [org_ids[0]],
+        "databases": databases,
+    }
+
+    with pytest.raises((UserInputError, SystemExit)) as excinfo:
+        wrong_arguments = deepcopy(arguments)
+        wrong_arguments["max_iterations"] = 0
+        client.task.create(arguments=wrong_arguments, **task_kwargs)
+    assert_raised(excinfo, UserInputError)
+
+    with pytest.raises((UserInputError, SystemExit)) as excinfo:
+        wrong_arguments = deepcopy(arguments)
+        wrong_arguments["tolerance_level"] = 0
+        client.task.create(arguments=wrong_arguments, **task_kwargs)
+    assert_raised(excinfo, UserInputError)
+
+    with pytest.raises((UserInputError, SystemExit)) as excinfo:
+        wrong_arguments = deepcopy(arguments)
+        wrong_arguments["tolerance_level"] = -1e-8
+        client.task.create(arguments=wrong_arguments, **task_kwargs)
+    assert_raised(excinfo, UserInputError)
+
+
+def test_survival_requires_sensor_column_regardless_of_case():
+    """family='SURVIVAL' without survival_sensor_column must raise UserInputError"""
+    _, client, databases, org_ids = get_mock_network_survival()
+    arguments = {
+        "outcome_variable": "status",
+        "predictor_variables": ["sex", "age"],
+        "family": "SURVIVAL",
+    }
+    with pytest.raises((UserInputError, SystemExit)) as excinfo:
+        client.task.create(
+            method="glm",
+            arguments=arguments,
+            organizations=[org_ids[0]],
+            databases=databases,
+        )
+    assert_raised(excinfo, UserInputError)
