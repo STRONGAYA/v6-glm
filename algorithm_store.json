@@ -160,7 +160,7 @@
           "display_name": "Link function",
           "has_default_value": true,
           "conditional_value": "binomial",
-          "default_value": "log",
+          "default_value": null,
           "type": "string",
           "conditional_on": "family",
           "allowed_values": ["log", "logit"]
