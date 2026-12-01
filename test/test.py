@@ -792,3 +792,32 @@ def test_negative_final_deviance_raises_error(monkeypatch):
             databases=databases,
         )
     assert_raised(excinfo, AlgorithmExecutionError)
+
+
+def test_get_categorical_levels_unions_forced_and_string_columns():
+    """String columns are detected even when categorical_predictors is set,
+    and missing values are excluded from the reported levels"""
+    df = pd.DataFrame(
+        {
+            "y": [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+            "group": [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2],
+            "city": ["a", "b", "a", "b", "a", "b", "a", None, "a", "b", "a", "b"],
+        }
+    )
+    _, client, databases, org_ids = get_mock_network("poisson", [df, df, df])
+    task = client.task.create(
+        method="get_categorical_levels",
+        arguments={
+            "columns": ["y", "group", "city"],
+            "categorical_predictors": ["group"],
+        },
+        organizations=[org_ids[0]],
+        databases=databases,
+    )
+    results = client.wait_for_results(task.get("id"))
+
+    levels = results[0]
+    assert set(levels["group"]) == {1, 2}
+    # the string column is included despite categorical_predictors being set,
+    # and the missing value is not reported as a level
+    assert set(levels["city"]) == {"a", "b"}

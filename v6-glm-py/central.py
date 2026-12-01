@@ -780,13 +780,11 @@ def _get_categorical_levels(
     info("Results obtained!")
 
     # now we have the categorical levels for each organization, and we need to merge
-    # them into a single dictionary
+    # them into a single dictionary: the deterministic union of all nodes' levels,
+    # so that every node builds the same design columns in the same order
     categorical_levels = {}
     for node_levels in results:
         for col, col_levels in node_levels.items():
-            if col not in categorical_levels:
-                categorical_levels[col] = col_levels
-            else:
-                categorical_levels[col] = list(set(col_levels))
+            categorical_levels.setdefault(col, set()).update(col_levels)
 
-    return categorical_levels
+    return {col: sorted(levels, key=str) for col, levels in categorical_levels.items()}
