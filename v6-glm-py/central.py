@@ -160,6 +160,16 @@ def glm(
             break
         iteration += 1
 
+    # A negative or non-finite final deviance means the model could not be fitted -
+    # e.g. the binomial log link driving a fitted probability outside (0, 1). Stop
+    # with a clear error instead of reporting it as a converged result.
+    if not np.isfinite(deviance["new"]) or deviance["new"] < 0:
+        raise AlgorithmExecutionError(
+            "The model could not be fitted: the final deviance is negative or "
+            "non-finite. With the binomial family and the log link, this happens "
+            "when a fitted probability leaves the (0, 1) interval."
+        )
+
     # after the iteration, return the final results
     info("Preparing final results")
     betas = pd.Series(betas)

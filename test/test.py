@@ -761,3 +761,34 @@ def test_perfect_fit_converges_without_division_by_zero(assert_almost_equal: cal
     assert_almost_equal(details["deviance"], 0)
     assert_almost_equal(coefficients["beta"]["Intercept"], 1.0)
     assert_almost_equal(coefficients["beta"]["Girth"], 2.0)
+
+
+def test_negative_final_deviance_raises_error(monkeypatch):
+    """A negative or non-finite final deviance must raise a clear error, not be
+    reported as a converged result (e.g. log link driving mu outside (0, 1))"""
+    import importlib
+
+    central = importlib.import_module("v6-glm-py.central")
+    _, client, databases, org_ids = get_mock_network_binomial()
+    real_compute_deviance = central._compute_deviance
+
+    def fake_compute_deviance(partials):
+        result = real_compute_deviance(partials)
+        result["new"] = -1.0
+        return result
+
+    monkeypatch.setattr(central, "_compute_deviance", fake_compute_deviance)
+    arguments = {
+        "outcome_variable": "admit",
+        "predictor_variables": ["gre", "gpa"],
+        "family": "binomial",
+        "max_iterations": 1,
+    }
+    with pytest.raises((AlgorithmExecutionError, SystemExit)) as excinfo:
+        client.task.create(
+            method="glm",
+            arguments=arguments,
+            organizations=[org_ids[0]],
+            databases=databases,
+        )
+    assert_raised(excinfo, AlgorithmExecutionError)
