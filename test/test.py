@@ -10,6 +10,8 @@ import pytest
 
 import numpy as np
 import pandas as pd
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
 from pathlib import Path
 from copy import deepcopy
 
@@ -290,8 +292,11 @@ def test_central_until_convergence_binomial(assert_almost_equal: callable):
     assert details["num_variables"] == 6
 
 
+@pytest.mark.filterwarnings("ignore:The Log link function:UserWarning")
 def test_central_until_convergence_binomial_rr(assert_almost_equal: callable):
-    _, client, databases, org_ids = get_mock_network_binomial()
+    """Log-link (relative risk) binomial must match a pooled statsmodels Log-link fit"""
+    df_a, df_b, df_c = _load_family_dfs("binomial")
+    _, client, databases, org_ids = get_mock_network_binomial([df_a, df_b, df_c])
     central_task = client.task.create(
         method="glm",
         arguments={
@@ -308,22 +313,41 @@ def test_central_until_convergence_binomial_rr(assert_almost_equal: callable):
     results = client.wait_for_results(central_task.get("id"))
 
     coefficients = results[0]["coefficients"]
-    assert_almost_equal(coefficients["beta"]["Intercept"], -3.22909)
-
-    rr = {
-        var: round(float(np.exp(coef)), 6) for var, coef in coefficients["beta"].items()
-    }
-    assert_almost_equal(rr["Intercept"], 0.0396)
-    assert_almost_equal(rr["gre"], 1.0023)
-    assert_almost_equal(rr["gpa"], 2.2053)
-    assert_almost_equal(rr["rank[T.2]"], 0.1610)
-    assert_almost_equal(rr["rank[T.3]"], 0.0993)
-    assert_almost_equal(rr["rank[T.4]"], 0.0852)
-
     details = results[0]["details"]
+
+    # pooled reference: statsmodels on the same rows, binomial with log link
+    pooled = pd.concat([df_a, df_b, df_c], ignore_index=True)
+    reference = smf.glm(
+        "admit ~ gre + gpa + C(rank, Treatment(reference=1))",
+        data=pooled,
+        family=sm.families.Binomial(sm.families.links.Log()),
+    ).fit()
+
+    def simplify(name: str) -> str:
+        return name.replace("C(rank, Treatment(reference=1))[T.", "rank[T.")
+
+    for name, ref_beta in reference.params.items():
+        np.testing.assert_allclose(
+            float(coefficients["beta"][simplify(name)]), float(ref_beta), rtol=1e-4
+        )
+    for name, ref_bse in reference.bse.items():
+        np.testing.assert_allclose(
+            float(coefficients["std_error"][simplify(name)]),
+            float(ref_bse),
+            rtol=1e-4,
+        )
+
+    # reference values from the pooled statsmodels fit
+    assert_almost_equal(coefficients["beta"]["Intercept"], -3.011994)
+    assert_almost_equal(coefficients["beta"]["rank[T.2]"], -0.320824)
+    assert_almost_equal(coefficients["beta"]["rank[T.3]"], -0.767611)
+    assert_almost_equal(coefficients["beta"]["rank[T.4]"], -0.954941)
+
     assert details["converged"] == True
     assert details["dispersion"] == 1
     assert details["is_dispersion_estimated"] == False
+    assert_almost_equal(details["deviance"], 460.0214)
+    assert_almost_equal(details["null_deviance"], 499.9765)
 
 
 def test_central_binomial_with_formula(assert_almost_equal: callable):

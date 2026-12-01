@@ -1,5 +1,4 @@
 import pandas as pd
-import statsmodels.genmod.families as families
 
 from vantage6.common import info
 from vantage6.algorithm.tools.util import get_env_var
@@ -78,17 +77,10 @@ def compute_local_betas(
     varg = data_mgr.family.variance(mu)
     varg = cast_to_pandas(varg, columns=y_column_names)
 
-    # TODO in R, we can do gprime <- family$mu.eta(eta), but in Python I could not
-    # find a similar function. It is therefore now implemented for each family
-    if isinstance(data_mgr.family, families.Poisson):
-        # for poisson, this is exp(eta)
-        gprime = data_mgr.family.link.inverse(eta)
-    elif isinstance(data_mgr.family, families.Binomial):
-        # for binomial, this is mu * (1 - mu), which is the same as the variance func
-        gprime = data_mgr.family.variance(mu)
-    else:
-        # For Gaussian family
-        gprime = data_mgr.family.link.deriv(eta)
+    # mu.eta(eta) in R: the derivative of the inverse link function, computed the
+    # same way for every family. For the binomial family with log link this is
+    # mu (exp(eta)), not mu * (1 - mu) as the logit link uses
+    gprime = data_mgr.family.link.inverse_deriv(eta)
     gprime = cast_to_pandas(gprime, columns=y_column_names)
 
     # compute Z matrix and dispersion matrix
