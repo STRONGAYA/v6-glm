@@ -6,6 +6,7 @@ Run pytest to test the GLM algorithm locally using MockNetwork.
 """
 
 import os
+import re
 import pytest
 
 import numpy as np
@@ -821,3 +822,128 @@ def test_get_categorical_levels_unions_forced_and_string_columns():
     # the string column is included despite categorical_predictors being set,
     # and the missing value is not reported as a level
     assert set(levels["city"]) == {"a", "b"}
+
+
+def assert_matches_pooled_statsmodels(coefficients, pooled, formula, family):
+    """Compare federated coefficients against a pooled statsmodels fit on the
+    same rows (rtol 1e-4)"""
+    families = {
+        "binomial": sm.families.Binomial(),
+        "poisson": sm.families.Poisson(),
+        "gaussian": sm.families.Gaussian(),
+    }
+    reference = smf.glm(formula, data=pooled, family=families[family]).fit()
+
+    def simplify(name: str) -> str:
+        name = re.sub(
+            r"C\(([^,]+), Treatment\(reference=[^\)]+\)\)\[([^\]]+)\]",
+            r"\1[\2]",
+            name,
+        )
+        return re.sub(r"C\(([^,\)]+)\)\[([^\]]+)\]", r"\1[\2]", name)
+
+    for name, ref_beta in reference.params.items():
+        np.testing.assert_allclose(
+            float(coefficients["beta"][simplify(name)]), float(ref_beta), rtol=1e-4
+        )
+
+
+BINOMIAL_FORMULA = "admit ~ gre + gpa + C(rank, Treatment(reference=1))"
+BINOMIAL_ARGUMENTS = {
+    "outcome_variable": "admit",
+    "predictor_variables": ["gre", "gpa", "rank"],
+    "family": "binomial",
+    "categorical_predictors": ["rank"],
+    "category_reference_values": {"rank": 1},
+}
+
+
+def run_binomial(dfs):
+    _, client, databases, org_ids = get_mock_network_binomial(dfs)
+    central_task = client.task.create(
+        method="glm",
+        arguments=BINOMIAL_ARGUMENTS,
+        organizations=[org_ids[0]],
+        databases=databases,
+    )
+    results = client.wait_for_results(central_task.get("id"))
+    return results[0]
+
+
+def test_node_lacking_a_middle_level():
+    """A node without one of the levels must not distort the global fit"""
+    df_a, df_b, df_c = _load_family_dfs("binomial")
+    df_a = df_a.loc[df_a["rank"] != 3].reset_index(drop=True)
+    result = run_binomial([df_a, df_b, df_c])
+    assert result["details"]["converged"] == True
+    pooled = pd.concat([df_a, df_b, df_c], ignore_index=True)
+    assert_matches_pooled_statsmodels(
+        result["coefficients"], pooled, BINOMIAL_FORMULA, "binomial"
+    )
+
+
+def test_last_node_lacking_a_level():
+    """The last node lacking a level must not crash the computation"""
+    df_a, df_b, df_c = _load_family_dfs("binomial")
+    df_c = df_c.loc[df_c["rank"] != 4].reset_index(drop=True)
+    result = run_binomial([df_a, df_b, df_c])
+    assert result["details"]["converged"] == True
+    pooled = pd.concat([df_a, df_b, df_c], ignore_index=True)
+    assert_matches_pooled_statsmodels(
+        result["coefficients"], pooled, BINOMIAL_FORMULA, "binomial"
+    )
+
+
+def test_node_lacking_the_reference_level():
+    """A node without the reference level must build the same design columns"""
+    df_a, df_b, df_c = _load_family_dfs("binomial")
+    df_a = df_a.loc[df_a["rank"] != 1].reset_index(drop=True)
+    result = run_binomial([df_a, df_b, df_c])
+    assert result["details"]["converged"] == True
+    pooled = pd.concat([df_a, df_b, df_c], ignore_index=True)
+    assert_matches_pooled_statsmodels(
+        result["coefficients"], pooled, BINOMIAL_FORMULA, "binomial"
+    )
+
+
+def test_string_column_with_categorical_predictors_set():
+    """A string column must be harmonised across nodes even when
+    categorical_predictors is set (it used to be ignored then)"""
+    rng = np.random.default_rng(42)
+    n = 300
+    x = rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "y": (rng.poisson(np.exp(0.3 * x)) > 0).astype(int),
+            "grp": rng.integers(1, 4, size=n),
+            "city": rng.choice(["a", "b", "c"], size=n),
+            "x": x,
+        }
+    )
+    df_a, df_b, df_c = df.iloc[0::3], df.iloc[1::3], df.iloc[2::3]
+    # node b lacks city level "c"
+    df_b = df_b.loc[df_b["city"] != "c"].reset_index(drop=True)
+    dfs = [df_a.reset_index(drop=True), df_b, df_c.reset_index(drop=True)]
+    _, client, databases, org_ids = get_mock_network("poisson", dfs)
+    arguments = {
+        "outcome_variable": "y",
+        "predictor_variables": ["grp", "city", "x"],
+        "family": "poisson",
+        "categorical_predictors": ["grp"],
+    }
+    central_task = client.task.create(
+        method="glm",
+        arguments=arguments,
+        organizations=[org_ids[0]],
+        databases=databases,
+    )
+    results = client.wait_for_results(central_task.get("id"))
+    result = results[0]
+    assert result["details"]["converged"] == True
+    pooled = pd.concat(dfs, ignore_index=True)
+    assert_matches_pooled_statsmodels(
+        result["coefficients"],
+        pooled,
+        "y ~ C(grp) + C(city) + x",
+        "poisson",
+    )

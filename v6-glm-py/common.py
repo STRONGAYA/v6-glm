@@ -369,10 +369,69 @@ class GLMDataManager:
             A tuple containing the predictor variable y and the design matrix X
         """
         info("Creating design matrix X and predictor variable y")
+        if categorical_levels:
+            # Seed every categorical column with the global levels, so that every
+            # node builds the same design columns in the same order - including
+            # nodes that lack the reference level or any other level
+            for col, levels in categorical_levels.items():
+                if col in self.df.columns:
+                    self.df[col] = self.df[col].astype(
+                        pd.CategoricalDtype(categories=levels)
+                    )
         y, X = Formula(self.formula).get_model_matrix(self.df)
         X.columns = self._simplify_column_names(X.columns)
-        X = self._add_missing_categorical_levels(X, categorical_levels)
+        X = self._harmonise_design_columns(X, categorical_levels)
         return y, X
+
+    def _harmonise_design_columns(
+        self, design_matrix: pd.DataFrame, categorical_levels: dict | None
+    ) -> pd.DataFrame:
+        """
+        Make the design columns identical on every node: drop the reference
+        level's dummy column if the formula engine kept it, add columns for
+        levels missing on this node as all-zero, and order the columns
+        deterministically
+        """
+        if categorical_levels is None:
+            return design_matrix
+
+        references = self._reference_levels(categorical_levels)
+        for col, col_levels in categorical_levels.items():
+            # only harmonise columns the formula actually encodes as categorical
+            if not (
+                f"C({col}" in self.formula
+                or any(c.startswith(f"{col}[T.") for c in design_matrix.columns)
+            ):
+                continue
+            reference = references.get(col)
+            for level in col_levels:
+                column_name = f"{col}[T.{level}]"
+                if reference is not None and str(level) == str(reference):
+                    design_matrix = design_matrix.drop(
+                        columns=[column_name], errors="ignore"
+                    )
+                elif column_name not in design_matrix.columns:
+                    design_matrix[column_name] = 0
+
+        dummy_columns = sorted(c for c in design_matrix.columns if "[T." in c)
+        other_columns = [c for c in design_matrix.columns if "[T." not in c]
+        return design_matrix.reindex(columns=other_columns + dummy_columns)
+
+    def _reference_levels(self, categorical_levels: dict) -> dict:
+        """
+        The reference level per categorical column: the explicit Treatment
+        reference in the formula if present, else the first global level
+        """
+        references = {}
+        for match in re.finditer(
+            r"C\(([^,]+), Treatment\(reference=([^)]+)\)\)", self.formula
+        ):
+            col = match.group(1).strip()
+            ref = match.group(2).strip().strip("'\"")
+            references[col] = ref
+        for col, levels in categorical_levels.items():
+            references.setdefault(col, levels[0])
+        return references
 
     def _add_missing_categorical_levels(
         self, design_matrix: pd.DataFrame, categorical_levels: dict | None
@@ -390,7 +449,9 @@ class GLMDataManager:
             existing_levels = self.df[col].unique()
             missing_levels = set(col_levels) - set(existing_levels)
             for level in missing_levels:
-                design_matrix[f"{col}[T.{level}]"] = 0
+                column_name = f"{col}[T.{level}]"
+                if column_name not in design_matrix.columns:
+                    design_matrix[column_name] = 0
         return design_matrix
 
     def _privacy_checks(self) -> None:
