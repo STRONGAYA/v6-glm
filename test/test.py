@@ -19,6 +19,7 @@ from vantage6.algorithm.tools.exceptions import (
     PrivacyThresholdViolation,
     NodePermissionException,
     DataError,
+    AlgorithmExecutionError,
 )
 
 current_path = Path(__file__).parent
@@ -684,3 +685,27 @@ def test_poisson_rejects_non_integer_and_negative_outcomes():
                 databases=databases,
             )
         assert_raised(excinfo, DataError)
+
+
+def test_collinear_predictors_raise_clear_error():
+    """A singular design matrix must raise a clear error, not a raw LinAlgError"""
+    df_a, df_b, df_c = _load_family_dfs("poisson")
+    dfs = []
+    for df in (df_a, df_b, df_c):
+        df = deepcopy(df)
+        df["math2"] = 2 * df["math"]
+        dfs.append(df)
+    _, client, databases, org_ids = get_mock_network_poisson(dfs)
+    arguments = {
+        "outcome_variable": "num_awards",
+        "predictor_variables": ["math", "math2"],
+        "family": "poisson",
+    }
+    with pytest.raises((AlgorithmExecutionError, SystemExit)) as excinfo:
+        client.task.create(
+            method="glm",
+            arguments=arguments,
+            organizations=[org_ids[0]],
+            databases=databases,
+        )
+    assert_raised(excinfo, AlgorithmExecutionError)

@@ -370,8 +370,14 @@ def _compute_central_betas(
     XTX_np = XTX_sum.to_numpy()
     XTz_np = XTz_sum.to_numpy()
 
-    beta_estimates = np.linalg.solve(XTX_np, XTz_np).flatten()
-    std_error_betas = np.sqrt(np.diag(np.linalg.inv(XTX_np) * dispersion))
+    try:
+        beta_estimates = np.linalg.solve(XTX_np, XTz_np).flatten()
+        std_error_betas = np.sqrt(np.diag(np.linalg.inv(XTX_np) * dispersion))
+    except np.linalg.LinAlgError:
+        raise AlgorithmExecutionError(
+            "The design matrix is singular, which usually means the predictor "
+            "variables are collinear. Please remove collinear predictor variables."
+        )
 
     # add the indices back to the beta estimates
     indices = pd.DataFrame(partial_betas[0]["XTX"]).index
