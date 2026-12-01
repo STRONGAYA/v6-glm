@@ -301,15 +301,14 @@ def _do_iteration(
     total_deviance = _compute_deviance(deviance_partials)
     info(" - Deviance computed!")
 
-    # check if the algorithm has converged
+    # check if the algorithm has converged, using R's convergence criterion
+    # |dev - dev_old| / (|dev| + 0.1), which also removes the division by zero
+    # when the deviance is exactly 0 (perfect fit)
     converged = False
-    if total_deviance["new"] == 0:
-        # Safety check to avoid division by zero
-        converged = True
-    convergence_criterion = (
-        abs(total_deviance["old"] - total_deviance["new"]) / total_deviance["new"]
+    convergence_criterion = abs(total_deviance["old"] - total_deviance["new"]) / (
+        abs(total_deviance["new"]) + 0.1
     )
-    if convergence_criterion < tolerance_level:
+    if total_deviance["new"] == 0 or convergence_criterion < tolerance_level:
         converged = True
     return converged, new_betas, total_deviance
 

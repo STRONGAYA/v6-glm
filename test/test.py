@@ -733,3 +733,31 @@ def test_collinear_predictors_raise_clear_error():
             databases=databases,
         )
     assert_raised(excinfo, AlgorithmExecutionError)
+
+
+def test_perfect_fit_converges_without_division_by_zero(assert_almost_equal: callable):
+    """A perfect fit (deviance exactly 0) must converge, not raise ZeroDivisionError"""
+    dfs = []
+    for df in _load_family_dfs("gaussian"):
+        df = deepcopy(df)
+        df["Volume"] = 2 * df["Girth"] + 1
+        dfs.append(df)
+    _, client, databases, org_ids = get_mock_network("gaussian", dfs)
+    central_task = client.task.create(
+        method="glm",
+        arguments={
+            "outcome_variable": "Volume",
+            "predictor_variables": ["Girth"],
+            "family": "gaussian",
+        },
+        organizations=[org_ids[0]],
+        databases=databases,
+    )
+    results = client.wait_for_results(central_task.get("id"))
+
+    coefficients = results[0]["coefficients"]
+    details = results[0]["details"]
+    assert details["converged"] == True
+    assert_almost_equal(details["deviance"], 0)
+    assert_almost_equal(coefficients["beta"]["Intercept"], 1.0)
+    assert_almost_equal(coefficients["beta"]["Girth"], 2.0)
