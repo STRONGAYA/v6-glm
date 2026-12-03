@@ -1,0 +1,50 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@f0ec1fc3b38f5e7cd731bb6ce540c5af426746bb # v6.1.0
+      - run: uv sync --frozen --group dev
+      - run: uv run pytest test/test.py -q
+
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@f0ec1fc3b38f5e7cd731bb6ce540c5af426746bb # v6.1.0
+      - run: uv sync --frozen --group dev --group integration
+      - run: bash test/integration/setup-kind.sh
+      - run: >
+          REQUIRE_INTEGRATION_TESTS=1 uv run --frozen --group integration
+          pytest test/integration -q -rs -s --durations=0
+      - name: Upload cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide > cluster-pods.txt
+          kubectl get events -A --sort-by=.lastTimestamp > cluster-events.txt
+          : > pod-logs.txt
+          for pod in $(kubectl get pods -A -o name); do
+            echo "=== $pod ===" >> pod-logs.txt
+            kubectl logs "$pod" --all-containers >> pod-logs.txt 2>&1 || true
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: sandbox-cluster-state
+          path: |
+            cluster-pods.txt
+            cluster-events.txt
+            pod-logs.txt
