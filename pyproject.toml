@@ -48,3 +48,12 @@ dev = [
   # vantage6-common >= 5.1 imports keycloak at module load but does not declare it
   "python-keycloak",
 ]
+
+integration = [
+  # test/integration sandbox suite
+  "docker",
+  "pyyaml",
+  "requests",
+  # the 5.x CLI/client the suite drives the sandbox with
+  "vantage6>=5.1",
+]

@@ -1,0 +1,23 @@
+# kind cluster configuration for the sandbox integration tests.
+# The sandbox publishes its NodePorts on 127.0.0.1 only.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30760
+        hostPort: 30760
+        protocol: TCP
+        listenAddress: "127.0.0.1"
+      - containerPort: 30761
+        hostPort: 30761
+        protocol: TCP
+        listenAddress: "127.0.0.1"
+      - containerPort: 30762
+        hostPort: 30762
+        protocol: TCP
+        listenAddress: "127.0.0.1"
+      - containerPort: 30764
+        hostPort: 30764
+        protocol: TCP
+        listenAddress: "127.0.0.1"
