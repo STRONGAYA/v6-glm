@@ -20,6 +20,7 @@ from vantage6.algorithm.tools.util import get_env_var
 from vantage6.algorithm.tools.exceptions import UserInputError, AlgorithmExecutionError
 
 from .common import Family, get_formula, get_family
+from .glm_logic import compute_central_betas, compute_total_deviance, has_converged
 from .constants import (
     DEFAULT_MAX_ITERATIONS,
     DEFAULT_TOLERANCE,
@@ -288,7 +289,8 @@ def _do_iteration(
 
     # compute central betas from the partial betas
     info("Computing central betas")
-    new_betas = _compute_central_betas(partial_betas, family)
+    info("Summing contributions of partial betas")
+    new_betas = compute_central_betas(partial_betas, family)
     info(" - Central betas obtained!")
 
     # compute the deviance for each of the nodes
@@ -308,128 +310,12 @@ def _do_iteration(
         link_function=link_function,
     )
 
-    total_deviance = _compute_deviance(deviance_partials)
+    total_deviance = compute_total_deviance(deviance_partials)
     info(" - Deviance computed!")
 
-    # check if the algorithm has converged, using R's convergence criterion
-    # |dev - dev_old| / (|dev| + 0.1), which also removes the division by zero
-    # when the deviance is exactly 0 (perfect fit)
-    converged = False
-    convergence_criterion = abs(total_deviance["old"] - total_deviance["new"]) / (
-        abs(total_deviance["new"]) + 0.1
-    )
-    if total_deviance["new"] == 0 or convergence_criterion < tolerance_level:
-        converged = True
+    # check if the algorithm has converged (R's convergence criterion)
+    converged = has_converged(total_deviance, tolerance_level)
     return converged, new_betas, total_deviance
-
-
-def _compute_central_betas(
-    partial_betas: list[dict],
-    family: str,
-) -> dict:
-    """
-    Compute the central beta coefficients from the partial beta coefficients
-
-    Parameters
-    ----------
-    partial_betas : list[dict]
-        The partial beta coefficients from the nodes
-    family : str
-        The family of the GLM
-
-    Returns
-    -------
-    dict
-        A dictionary containing the central beta coefficients and related metadata
-    """
-    # sum the contributions of the partial betas
-    info("Summing contributions of partial betas")
-    total_observations = sum([partial["num_observations"] for partial in partial_betas])
-    sum_observations = sum([partial["sum_y"] for partial in partial_betas])
-
-    y_average = sum_observations / total_observations
-
-    XTX_sum = reduce(
-        lambda x, y: x + y, [pd.DataFrame(partial["XTX"]) for partial in partial_betas]
-    )
-    XTz_sum = reduce(
-        lambda x, y: x + y, [pd.DataFrame(partial["XTz"]) for partial in partial_betas]
-    )
-    dispersion_sum = sum(
-        [
-            partial["dispersion"]
-            for partial in partial_betas
-            if partial["dispersion"] is not None
-        ]
-    )
-    num_observations = sum([partial["num_observations"] for partial in partial_betas])
-    # TODO is this always correct? What if one of the categorical predictors has
-    # different levels between parties?
-    num_variables = partial_betas[0]["num_variables"]
-
-    if family == Family.GAUSSIAN.value:
-        dispersion = dispersion_sum / (num_observations - num_variables)
-        is_dispersion_estimated = True
-    else:
-        dispersion = 1
-        is_dispersion_estimated = False
-
-    info("Updating betas")
-
-    XTX_np = XTX_sum.to_numpy()
-    XTz_np = XTz_sum.to_numpy()
-
-    try:
-        beta_estimates = np.linalg.solve(XTX_np, XTz_np).flatten()
-        std_error_betas = np.sqrt(np.diag(np.linalg.inv(XTX_np) * dispersion))
-    except np.linalg.LinAlgError:
-        raise AlgorithmExecutionError(
-            "The design matrix is singular, which usually means the predictor "
-            "variables are collinear. Please remove collinear predictor variables."
-        )
-
-    # add the indices back to the beta estimates
-    indices = pd.DataFrame(partial_betas[0]["XTX"]).index
-    beta_estimates = pd.Series(beta_estimates, index=indices)
-    std_error_betas = pd.Series(std_error_betas, index=indices)
-
-    return {
-        "beta_estimates": beta_estimates.to_dict(),
-        "std_error_betas": std_error_betas.to_dict(),
-        "dispersion": dispersion,
-        "is_dispersion_estimated": is_dispersion_estimated,
-        "num_observations": num_observations,
-        "num_variables": num_variables,
-        "y_average": y_average,
-    }
-
-
-def _compute_deviance(
-    partial_deviances: list[dict],
-) -> dict:
-    """
-    Compute the total deviance from the partial deviances
-
-    Parameters
-    ----------
-    partial_deviances : list[dict]
-        The partial deviances from the nodes
-
-    Returns
-    -------
-    dict
-        A dictionary containing the total deviance for the null, old, and new models
-    """
-    total_deviance_null = sum(
-        [partial["deviance_null"] for partial in partial_deviances]
-    )
-    total_deviance_old = sum([partial["deviance_old"] for partial in partial_deviances])
-    total_deviance_new = sum([partial["deviance_new"] for partial in partial_deviances])
-    return {
-        "null": total_deviance_null,
-        "old": total_deviance_old,
-        "new": total_deviance_new,
-    }
 
 
 def _compute_local_betas(

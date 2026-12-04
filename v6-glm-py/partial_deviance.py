@@ -5,6 +5,7 @@ from vantage6.algorithm.decorator.action import federated
 from vantage6.algorithm.decorator.data import dataframe
 
 from .common import GLMDataManager
+from .glm_logic import compute_local_deviances
 
 
 @federated
@@ -69,28 +70,10 @@ def compute_local_deviance(
         link_function=link_function,
     )
 
-    beta_coefficients = pd.Series(beta_coefficients)
-    beta_coefficients_previous = pd.Series(beta_coefficients_previous)
-
-    # update mu and compute deviance, then compute eta
-    eta_old = data_mgr.compute_eta(is_first_iteration, beta_coefficients_previous)
-    if is_first_iteration:
-        data_mgr.set_mu_start()
-        mu_old = data_mgr.mu_start
-        deviance_old = 0
-    else:
-        mu_old = data_mgr.compute_mu(eta_old)
-        deviance_old = data_mgr.compute_deviance(mu_old)
-
-    # update beta coefficients
-    eta_new = data_mgr.compute_eta(is_first_iteration=False, betas=beta_coefficients)
-    mu_new = data_mgr.compute_mu(eta_new)
-
-    deviance_new = data_mgr.compute_deviance(mu_new)
-    deviance_null = data_mgr.compute_deviance(global_average_outcome_var)
-
-    return {
-        "deviance_old": float(deviance_old),
-        "deviance_new": float(deviance_new),
-        "deviance_null": float(deviance_null),
-    }
+    return compute_local_deviances(
+        data_mgr,
+        is_first_iteration,
+        global_average_outcome_var,
+        beta_coefficients,
+        beta_coefficients_previous,
+    )

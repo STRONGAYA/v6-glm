@@ -6,7 +6,8 @@ from vantage6.algorithm.decorator.action import federated
 from vantage6.algorithm.decorator.data import dataframe
 from vantage6.algorithm.tools.exceptions import PrivacyThresholdViolation
 
-from .common import Family, GLMDataManager, cast_to_pandas
+from .common import GLMDataManager
+from .glm_logic import compute_irls_matrices
 from .constants import ENVVAR_MAX_PCT_PARAMS_OVER_OBS, DEFAULT_MAX_PCT_PARAMS_VS_OBS
 
 
@@ -68,46 +69,18 @@ def compute_local_betas(
         categorical_levels,
         link_function=link_function,
     )
-    y_column_names = data_mgr.y.columns
-
-    eta = data_mgr.compute_eta(is_first_iteration, beta_coefficients)
 
     info("Computing beta coefficients")
-    mu = data_mgr.compute_mu(eta, y_column_names)
-    varg = data_mgr.family.variance(mu)
-    varg = cast_to_pandas(varg, columns=y_column_names)
+    matrices = compute_irls_matrices(data_mgr, is_first_iteration, beta_coefficients)
 
-    # mu.eta(eta) in R: the derivative of the inverse link function, computed the
-    # same way for every family. For the binomial family with log link this is
-    # mu (exp(eta)), not mu * (1 - mu) as the logit link uses
-    gprime = data_mgr.family.link.inverse_deriv(eta)
-    gprime = cast_to_pandas(gprime, columns=y_column_names)
+    _check_privacy(df, matrices["num_variables"])
 
-    # compute Z matrix and dispersion matrix
-    y_minus_mu = data_mgr.y.sub(mu, axis=0)
-
-    z = eta + (y_minus_mu / gprime)
-
-    W = gprime**2 / varg
-
-    if family == Family.GAUSSIAN.value:
-        dispersion_matrix = W * (y_minus_mu / gprime) ** 2
-        dispersion = float(dispersion_matrix.sum().iloc[0])
-    else:
-        # For non-Gaussian families, the dispersion is not estimated so we don't need to
-        # share any information about it.
-        dispersion = None
-
-    _check_privacy(df, len(data_mgr.X.columns))
-
-    XT_dot_X_times_W = data_mgr.X.T.dot(data_mgr.X.mul(W.iloc[:, 0], axis=0))
-    XT_dot_W_times_z = data_mgr.X.T.dot(W * z)
     return {
-        "XTX": XT_dot_X_times_W.to_dict(),
-        "XTz": XT_dot_W_times_z.to_dict(),
-        "dispersion": dispersion,
+        "XTX": matrices["XTX"].to_dict(),
+        "XTz": matrices["XTz"].to_dict(),
+        "dispersion": matrices["dispersion"],
         "num_observations": len(df),
-        "num_variables": len(data_mgr.X.columns),
+        "num_variables": matrices["num_variables"],
         "sum_y": float(data_mgr.y.sum().iloc[0]),
     }
 

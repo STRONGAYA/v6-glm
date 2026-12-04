@@ -771,14 +771,14 @@ def test_negative_final_deviance_raises_error(monkeypatch):
 
     central = importlib.import_module("v6-glm-py.central")
     _, client, databases, org_ids = get_mock_network_binomial()
-    real_compute_deviance = central._compute_deviance
+    real_compute_deviance = central.compute_total_deviance
 
     def fake_compute_deviance(partials):
         result = real_compute_deviance(partials)
         result["new"] = -1.0
         return result
 
-    monkeypatch.setattr(central, "_compute_deviance", fake_compute_deviance)
+    monkeypatch.setattr(central, "compute_total_deviance", fake_compute_deviance)
     arguments = {
         "outcome_variable": "admit",
         "predictor_variables": ["gre", "gpa"],
