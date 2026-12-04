@@ -1,9 +1,11 @@
 """
-This file contains all central algorithm functions. It is important to note
-that the central method is executed on a node, just like any other method.
+The central entry point of the GLM algorithm and its vantage6 orchestration:
+input validation, subtask dispatch and result assembly. The maths live in
+glm_logic.py, the guard functions in privacy_guards.py.
 
-The results in a return statement are sent to the vantage6 server (after
-encryption if that is enabled).
+It is important to note that the central method is executed on a node, just
+like any other method. The results in a return statement are sent to the
+vantage6 server (after encryption if that is enabled).
 """
 
 from functools import reduce
