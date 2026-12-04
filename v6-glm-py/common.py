@@ -7,20 +7,9 @@ import statsmodels.api as sm
 from formulaic import Formula
 
 from vantage6.common import info
-from vantage6.algorithm.tools.util import get_env_var
-from vantage6.algorithm.tools.exceptions import (
-    UserInputError,
-    PrivacyThresholdViolation,
-    NodePermissionException,
-    DataError,
-)
+from vantage6.algorithm.tools.exceptions import UserInputError
 
-from .constants import (
-    DEFAULT_MINIMUM_ROWS,
-    ENVVAR_ALLOWED_COLUMNS,
-    ENVVAR_DISALLOWED_COLUMNS,
-    ENVVAR_MINIMUM_ROWS,
-)
+from .privacy_guards import check_dataframe_min_rows_and_columns, check_outcome
 
 
 class Family(str, Enum):
@@ -57,9 +46,9 @@ def get_family(family: str, link_function: str | None = None) -> Family:
         return sm.families.Poisson()
     elif family == Family.BINOMIAL.value:
         # Handle custom link function for binomial family
-        if link_function == 'log':
+        if link_function == "log":
             return sm.families.Binomial(sm.families.links.Log())
-        elif link_function == 'logit' or link_function is None:
+        elif link_function == "logit" or link_function is None:
             return sm.families.Binomial()  # default uses logit link_function
     elif family == Family.GAUSSIAN.value:
         return sm.families.Gaussian()
@@ -238,28 +227,7 @@ class GLMDataManager:
             the chosen family. The offending values are not included in the
             error message.
         """
-        # missing values are out of scope here; only check the present values
-        y = self.y.squeeze().dropna()
-
-        if self.family_str == Family.BINOMIAL.value:
-            if self.link_function == "log":
-                # relative risks require binary outcomes
-                if not set(y.unique()).issubset({0, 1}):
-                    raise DataError(
-                        "For binomial family with log link_function (relative "
-                        "risks), the response variable must contain only 0s and 1s."
-                    )
-            elif not ((y >= 0) & (y <= 1)).all():
-                raise DataError(
-                    "For binomial family, the response variable must contain only "
-                    "0s and 1s or proportions between 0 and 1."
-                )
-        elif self.family_str == Family.POISSON.value:
-            if not ((y >= 0) & (y == np.floor(y))).all():
-                raise DataError(
-                    "For poisson family, the response variable must contain only "
-                    "non-negative integers."
-                )
+        check_outcome(self.y, self.family_str, self.link_function)
 
     def compute_eta(
         self, is_first_iteration: bool, betas: pd.Series | None
@@ -463,50 +431,10 @@ class GLMDataManager:
         PrivacyThresholdViolation
             If the data contains too few values for at least one category of a
             categorical variable.
+        NodePermissionException
+            If a requested column is not allowed by the node administrator.
         """
-        # check if dataframe is long enough
-        min_rows = get_env_var(
-            ENVVAR_MINIMUM_ROWS, default=DEFAULT_MINIMUM_ROWS, as_type="int"
-        )
-        if len(self.df) < min_rows:
-            raise PrivacyThresholdViolation(
-                f"Data contains less than {min_rows} rows. Refusing to "
-                "handle this computation, as it may lead to privacy issues."
-            )
-
-        # check which columns the formula needs. These require some additional checks
-        columns_used = Formula(self.formula).required_variables
-
-        # check that a column has at least required number of non-null values
-        for col in columns_used:
-            if self.df[col].count() < min_rows:
-                raise PrivacyThresholdViolation(
-                    f"Column {col} contains less than {min_rows} non-null values. "
-                    "Refusing to handle this computation, as it may lead to privacy "
-                    "issues."
-                )
-
-        # Check if requested columns are allowed to be used for GLM by node admin
-        allowed_columns = get_env_var(ENVVAR_ALLOWED_COLUMNS)
-        if allowed_columns:
-            allowed_columns = allowed_columns.split(",")
-            for col in columns_used:
-                if col not in allowed_columns:
-                    raise NodePermissionException(
-                        f"The node administrator does not allow '{col}' to be requested"
-                        " in this algorithm computation. Please contact the node "
-                        "administrator for more information."
-                    )
-        non_allowed_collumns = get_env_var(ENVVAR_DISALLOWED_COLUMNS)
-        if non_allowed_collumns:
-            non_allowed_collumns = non_allowed_collumns.split(",")
-            for col in columns_used:
-                if col in non_allowed_collumns:
-                    raise NodePermissionException(
-                        f"The node administrator does not allow '{col}' to be requested"
-                        " in this algorithm computation. Please contact the node "
-                        "administrator for more information."
-                    )
+        check_dataframe_min_rows_and_columns(self.df, self.formula)
 
     @staticmethod
     def _simplify_column_names(columns: pd.Index) -> pd.Index:

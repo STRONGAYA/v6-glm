@@ -1,11 +1,9 @@
 import pandas as pd
 
-from vantage6.algorithm.tools.util import get_env_var
 from vantage6.algorithm.decorator.action import federated
 from vantage6.algorithm.decorator.data import dataframe
-from vantage6.algorithm.tools.exceptions import PrivacyThresholdViolation
 
-from .constants import ENVVAR_MIN_ROWS_PER_CATEGORY, DEFAULT_MIN_ROWS_PER_CATEGORY
+from .privacy_guards import check_min_rows_per_category
 
 
 @federated
@@ -44,33 +42,10 @@ def get_categorical_levels(
         }
     )
 
-    _check_privacy(df, categorical_columns)
+    check_min_rows_per_category(df, categorical_columns)
 
     # get the categorical levels, excluding missing values
     return {
         col: [value for value in df[col].unique().tolist() if not pd.isna(value)]
         for col in categorical_columns
     }
-
-
-def _check_privacy(df: pd.DataFrame, categorical_columns: list[str]) -> None:
-    """
-    Check the privacy of the categorical columns - i.e. are there categories with too
-    few values to share them?
-    """
-
-    min_rows = get_env_var(
-        ENVVAR_MIN_ROWS_PER_CATEGORY,
-        DEFAULT_MIN_ROWS_PER_CATEGORY,
-        as_type="int",
-    )
-
-    for col in categorical_columns:
-        for unique_value in df[col].unique():
-            if pd.isna(unique_value):
-                continue
-            if df[col].value_counts()[unique_value] < min_rows:
-                raise PrivacyThresholdViolation(
-                    f"The column {col} has a category with too few matches to share "
-                    "that it exists."
-                )

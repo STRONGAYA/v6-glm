@@ -21,6 +21,7 @@ from vantage6.algorithm.tools.exceptions import UserInputError, AlgorithmExecuti
 
 from .common import Family, get_formula, get_family
 from .glm_logic import compute_central_betas, compute_total_deviance, has_converged
+from .privacy_guards import check_partial_results
 from .constants import (
     DEFAULT_MAX_ITERATIONS,
     DEFAULT_TOLERANCE,
@@ -394,7 +395,7 @@ def _compute_local_betas(
     info("Results obtained!")
 
     # check that each node provided complete results
-    _check_partial_results(
+    check_partial_results(
         results,
         ["XTX", "XTz", "dispersion", "num_observations", "num_variables", "sum_y"],
     )
@@ -488,27 +489,9 @@ def _compute_partial_deviance(
     info("Results obtained!")
 
     # check that each node provided complete results
-    _check_partial_results(results, ["deviance_null", "deviance_old", "deviance_new"])
+    check_partial_results(results, ["deviance_null", "deviance_old", "deviance_new"])
 
     return results
-
-
-def _check_partial_results(results: list[dict], required_keys: list[str]) -> None:
-    """
-    Check that each of the partial results contains complete data
-    """
-    for result in results:
-        if result is None:
-            raise AlgorithmExecutionError(
-                "At least one of the nodes returned invalid result. Please check the "
-                "logs."
-            )
-        for key in required_keys:
-            if key not in result:
-                raise AlgorithmExecutionError(
-                    "At least one of the nodes returned incomplete result. Please check"
-                    " the logs."
-                )
 
 
 def _check_input(

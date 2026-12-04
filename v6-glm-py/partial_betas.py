@@ -1,14 +1,12 @@
 import pandas as pd
 
 from vantage6.common import info
-from vantage6.algorithm.tools.util import get_env_var
 from vantage6.algorithm.decorator.action import federated
 from vantage6.algorithm.decorator.data import dataframe
-from vantage6.algorithm.tools.exceptions import PrivacyThresholdViolation
 
 from .common import GLMDataManager
 from .glm_logic import compute_irls_matrices
-from .constants import ENVVAR_MAX_PCT_PARAMS_OVER_OBS, DEFAULT_MAX_PCT_PARAMS_VS_OBS
+from .privacy_guards import check_num_variables_vs_observations
 
 
 @federated
@@ -73,7 +71,7 @@ def compute_local_betas(
     info("Computing beta coefficients")
     matrices = compute_irls_matrices(data_mgr, is_first_iteration, beta_coefficients)
 
-    _check_privacy(df, matrices["num_variables"])
+    check_num_variables_vs_observations(df, matrices["num_variables"])
 
     return {
         "XTX": matrices["XTX"].to_dict(),
@@ -83,33 +81,3 @@ def compute_local_betas(
         "num_variables": matrices["num_variables"],
         "sum_y": float(data_mgr.y.sum().iloc[0]),
     }
-
-
-def _check_privacy(df: pd.DataFrame, num_variables: int):
-    """
-    Check that the privacy threshold is not violated.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        The dataframe containing the data.
-    num_variables : int
-        The number of variables in the model.
-
-    Raises
-    ------
-    PrivacyThresholdViolation
-        If the privacy threshold is violated.
-    """
-    # before returning the data, check that the model has limited risks of overfitting.
-    # If too many variables are used, there is a chance the data will be reproducible.
-    # This is a security measure to prevent data leakage.
-    max_pct_vars_vs_obs = get_env_var(
-        ENVVAR_MAX_PCT_PARAMS_OVER_OBS, DEFAULT_MAX_PCT_PARAMS_VS_OBS, as_type="int"
-    )
-    if num_variables * 100 / len(df) > max_pct_vars_vs_obs:
-        raise PrivacyThresholdViolation(
-            "Number of variables is too high compared to the number of observations. "
-            f"This is not allowed to be more than {max_pct_vars_vs_obs}% but is "
-            f"{num_variables * 100 / len(df)}%."
-        )
